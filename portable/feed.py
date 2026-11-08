@@ -84,6 +84,9 @@ def main(b):
   import research_feed as research
   return research.sectors(b.get('kind','industry')) if action=='sectors' else research.members(b.get('sector','')) if action=='members' else research.news(b.get('source','sina'))
  if market not in ('a','crypto'):raise ValueError('Invalid market')
+ if action=='rebound-flags' and market=='a':
+  from rebound_feed import flags
+  return flags()
  if action=='calendar':
   import akshare as ak
   frame=ak.tool_trade_date_hist_sina();dates=[str(v)[:10] for v in frame.iloc[:,0]]
@@ -103,9 +106,13 @@ def main(b):
   if action=='bars':return dict(bars=crypto_bars(code,period),source='OKX · 已标注K线完成状态')
   return crypto_detail(code,period)
  if not re.fullmatch(r'\d{6}\.(SH|SZ|BJ)',code):raise ValueError('Invalid stock')
+ if action=='rebound-evidence':
+  from rebound_feed import evidence
+  return evidence(code)
  if action=='bars':
   bars,source=a_bars(code,period);return dict(bars=bars,source=source)
  quote=a_quote(code)
+ if action=='quote':return quote
  if action=='paperquote':
   now=datetime.datetime.now(TZ);clock=now.strftime('%H:%M');bars,_=a_bars(code,'1m');days,_=a_bars(code,'1D');last=bars[-1] if bars else None
   fresh=last is not None and 0<=(now-datetime.datetime.fromisoformat(last['time'])).total_seconds()<=120 and last['volume']>0

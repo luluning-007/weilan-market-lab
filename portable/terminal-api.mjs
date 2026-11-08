@@ -1,3 +1,4 @@
+import{reboundDaily,reboundMorning}from './rebound.mjs';
 import{scanScheduler}from'./scheduler.mjs';
 import{labApi}from'./lab-api.mjs';
 import{executionApi}from'./execution-api.mjs';
@@ -32,9 +33,16 @@ export function terminalApi({get,put,root,python}){
  async function periodBars(m,code,period){const key=`bars:${m}:${code}:${period}`,saved=cache.get(key),ttl=period==='1D'?300000:15000;if(saved&&Date.now()-saved.at<ttl)return saved.value;if(inflight.has(key))return inflight.get(key);const promise=feed({action:'bars',market:m,code,period}).then(value=>{cache.set(key,{at:Date.now(),value});return value;}).finally(()=>inflight.delete(key));inflight.set(key,promise);return promise;}
  async function run(job,m,rules,rows){const base=filterRows(rows,rules.filter(r=>!technical.has(r.field)));job.candidates=base.passed.length+base.pending.length;const needed=rules.some(r=>technical.has(r.field));if(!needed){job.rows=rows;job.done=rows.length;job.status='done';job.finishedAt=new Date().toISOString();checkpoint(job);return;}
  const candidates=[...base.passed,...base.pending],updated=new Map();let index=0;
- async function worker(){while(index<candidates.length&&!job.cancel){const row=candidates[index++];try{let enriched={...row,indicatorPeriods:{}};let completed=[];
+ const rebound=rules.some(r=>r.field.startsWith('rb')||(r.field==='formula'&&/\brb[A-Z]/.test(r.formula||'')));
+ let flags=null,sectorData=null;
+ if(rebound&&m==='a'){
+  try{flags=await feed({action:'rebound-flags',market:'a'})}catch(e){job.errors.push({error:'停复牌资料不可用：'+e.message})}
+  if(rules.some(r=>r.field==='rbSectorStrong'))try{sectorData=await research.handle('sectors',new URL('http://localhost/?kind=industry'),{})}catch(e){job.errors.push({error:'行业行情不可用：'+e.message})}
+ }
+
+ async function worker(){while(index<candidates.length&&!job.cancel){const row=candidates[index++];try{let enriched={...row,indicatorPeriods:{}};let completed=[],reboundBars=[];
  const operands=rules.flatMap(ruleOperands),legacyNeeded=operands.some(k=>technical.has(k)&&k!=='formula'&&!library[k]);
- if(legacyNeeded){const d=await periodBars(m,row.code,'1D');const today=job.startedAt?new Date(job.startedAt).toLocaleDateString('en-CA',{timeZone:'Asia/Shanghai'}):'';completed=closedBars(d.bars||[],m,'1D',job.startedAt).filter(b=>m==='crypto'||b.time.slice(0,10)<today);enriched={...enrichIndicators(enriched,completed),indicatorAt:completed.at(-1)?.time,indicatorSource:d.source};}
+ if(legacyNeeded){const d=await periodBars(m,row.code,'1D');reboundBars=d.bars||[];const today=job.startedAt?new Date(job.startedAt).toLocaleDateString('en-CA',{timeZone:'Asia/Shanghai'}):'';completed=closedBars(d.bars||[],m,'1D',job.startedAt).filter(b=>m==='crypto'||b.time.slice(0,10)<today);enriched={...enrichIndicators(enriched,completed),indicatorAt:completed.at(-1)?.time,indicatorSource:d.source};}
  for(const period of requiredPeriods(rules)){if(job.cancel)break;try{const data=await periodBars(m,row.code,period),bars=closedBars(data.bars||[],m,period,job.startedAt);enriched=enrichPeriod(enriched,bars,period);enriched.indicatorPeriods[period]={lastBarAt:bars.at(-1)?.time||null,barsCount:bars.length,source:data.source,evaluatedAt:job.startedAt,note:bars.length?(m==='crypto'?'已收盘K线；此时间为该根起始时间，收盘时间需加周期':'已收盘K线；此时间为该根结束时间'):'K线缺失、存在缺口或尚未收盘，无法确认'};}catch(e){job.errors.push({code:row.code,period,error:e.message});enriched.indicatorPeriods[period]={lastBarAt:null,barsCount:0,error:e.message};}}
 
  // Intraday shape needs exact turnover-based minute VWAP. Never substitute close*volume.
@@ -50,6 +58,33 @@ export function terminalApi({get,put,root,python}){
   // Crypto VWAP is defined over the fetched complete 1m window, not an A-share trading day.
   const complete=closedBars(b,'crypto','1m',new Date().toISOString());let vol=0,amt=0;const line=complete.map(x=>{vol+=x.volume;amt+=x.amount;return {b:x,v:vol?amt/vol:null}});enriched.aboveVwap=line.length>=5&&Date.now()-Date.parse(complete.at(-1).time)>=60000&&Date.now()-Date.parse(complete.at(-1).time)<180000?Number(line.slice(-5).every(x=>x.v!=null&&x.b.close>=x.v)):null;
  }
+ }
+ if(rebound&&m==='a'){
+  const day=new Date(Date.parse(job.startedAt)+8*3600000).toISOString().slice(0,10);
+  const closed=xs=>xs.filter(x=>Number.isFinite(Date.parse(x.time))&&Date.parse(x.time)+300000<=Date.parse(job.startedAt));
+  // Use same raw-price basis for the short decline and moving averages.
+  const daily=closed(reboundBars);
+  Object.assign(enriched,reboundDaily(row,daily,null,day));
+  enriched.rbSuspended=flags?.day===day?Number(flags.codes.includes(row.code.slice(0,6))):null;
+  const early=rules.filter(r=>['rbDecline3','rbAboveMa60','rbMa20Above60','rbSuspended'].includes(r.field));
+  if(filterRows([enriched],early).excluded.length===0){
+   try{const data=await feed({action:'rebound-evidence',market:'a',code:row.code});
+    const precise=closed(data.bars||[]);
+    const chosen=precise.length>=60?precise:daily;
+    Object.assign(enriched,reboundDaily(row,chosen,data.listed,day));
+    if(precise.length>=20)enriched.rbAmount20=reboundDaily(row,precise,data.listed,day).rbAmount20;
+    enriched.reboundEvidence={source:data.source,lastDay:chosen.at(-1)?.time,errors:data.errors,listing:data.listed};
+   }catch(e){enriched.reboundEvidence={errors:[e.message]};}
+  }
+  if(rules.some(r=>['rbMorning','rbRising','rbAboveVwap','rbSectorStrong'].includes(r.field))){
+   const q=await feed({action:'quote',market:'a',code:row.code});let sector=null;
+   // Never infer an industry from a similar label or substitute an untimed snapshot.
+   if(sectorData&&!sectorData.stale&&sectorData.quoteAt){
+    for(const entry of sectorData.rows){const members=await research.members(entry.id);if(members.codes.includes(row.code)){sector={...entry,quoteAt:sectorData.quoteAt};break;}}
+   }
+   Object.assign(enriched,reboundMorning(q,sector,new Date().toISOString()));
+   enriched.reboundEvidence={...enriched.reboundEvidence,quoteAt:q.quoteAt,sector:sector?.name||null,sectorNote:sector?'行业成分核验':'行业源未提供可靠时间，所属行业强弱待确认'};
+  }
  }
  updated.set(row.code,enriched);
  }catch(e){job.errors.push({code:row.code,error:e.message});}job.done++;job.rows=rows.map(r=>updated.get(r.code)||r);if(!job.savedAt||Date.now()-job.savedAt>5000){job.savedAt=Date.now();checkpoint(job);}}}
