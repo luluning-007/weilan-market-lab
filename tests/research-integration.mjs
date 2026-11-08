@@ -1,0 +1,9 @@
+import assert from 'node:assert/strict';
+const base='http://127.0.0.1:8788';
+async function api(p,b){const r=await fetch(base+'/api/terminal/'+p,{method:b?'POST':'GET',headers:b?{'Content-Type':'application/json',Origin:base}:undefined,body:b?JSON.stringify(b):undefined});const j=await r.json();assert.equal(r.status,200,JSON.stringify(j));return j;}
+const s=await api('skills');assert.ok(s.items.some(x=>x.name==='munger'));assert.ok(s.items.some(x=>x.name==='crypto-regime-analyzer'));const m=s.items.find(x=>x.name==='munger');const t=await api('research-task',{id:m.id,context:'研究测试：只检查缺失证据。'});assert.ok(t.documents.some(x=>x.path==='SKILL.md'));assert.ok(t.prompt.includes('研究测试'));
+const sectors=await api('sectors?kind=industry');assert.ok(sectors.rows.length>10);const member=await api('members?id='+sectors.rows[0].id);assert.equal(member.codes.length,member.expected);
+const news=await api('news');assert.ok(news.rows.length>0);assert.ok(news.rows.every(x=>x.publishedAt&&x.source&&x.url));
+await api('market?market=a');let market;for(let i=0;i<60;i++){market=await api('market?market=a');if(market.rows.length)break;await new Promise(r=>setTimeout(r,1000));}assert.ok(market.rows.length>1000);
+const scan=await api('scan',{market:'a',rules:[],sector:sectors.rows[0].id});let job;for(let i=0;i<5;i++){job=await api('scan?id='+scan.id);if(job.status==='done')break;await new Promise(r=>setTimeout(r,100));}assert.equal(job.status,'done');assert.ok(job.result.passed.every(x=>member.codes.includes(x.code)));assert.equal(job.result.passed.length,market.rows.filter(x=>member.codes.includes(x.code)).length);assert.equal(job.scope.expected,member.expected);
+console.log(JSON.stringify({skills:s.items.filter(x=>x.path).length,industries:sectors.rows.length,news:news.rows.length,sources:news.sources.map(x=>({source:x.source,count:x.count,error:x.error})),scope:job.scope,universe:market.rows.length}));

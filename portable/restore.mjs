@@ -1,0 +1,5 @@
+import{validateBackup}from './deployment.mjs';
+import{readFileSync,mkdirSync}from'node:fs';import{DatabaseSync}from'node:sqlite';import path from'node:path';
+const file=process.argv[2];if(!file)throw Error('请提供完整JSON备份文件路径');const backup=JSON.parse(readFileSync(file,'utf8').replace(/^\uFEFF/,''));if(backup.format!=='weilan-portable-v1'||!Array.isArray(backup.records))throw Error('不是完整尾澜备份');
+validateBackup(backup);
+const dir=path.resolve(process.env.DATA_DIR||'data');mkdirSync(dir,{recursive:true});const db=new DatabaseSync(path.join(dir,'weilan.sqlite'));db.exec('CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY,value TEXT NOT NULL); BEGIN IMMEDIATE');try{if(db.prepare('SELECT COUNT(*) AS n FROM kv').get().n)throw Error('目标库已有数据，拒绝覆盖。请选择新的DATA_DIR');const insert=db.prepare('INSERT INTO kv VALUES (?,?)');for(const r of backup.records)insert.run(r.key,JSON.stringify(r.value));db.exec('COMMIT');console.log('已恢复 '+backup.records.length+' 条记录');}catch(e){db.exec('ROLLBACK');throw e;}finally{db.close();}

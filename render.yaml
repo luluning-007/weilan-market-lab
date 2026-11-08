@@ -1,0 +1,21 @@
+# Free temporary deployment. No paid disk or database is provisioned.
+services:
+  - type: web
+    name: weilan-market-lab
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./portable/Dockerfile
+    healthCheckPath: /healthz
+    autoDeployTrigger: off
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATA_DIR
+        value: /tmp/weilan-data
+      - key: CLOUD_TRIAL
+        value: "1"
+      - key: FEED_CONCURRENCY
+        value: "1"
+      - key: APP_PASSWORD
+        generateValue: true

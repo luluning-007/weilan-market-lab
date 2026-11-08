@@ -1,0 +1,3 @@
+import test from'node:test';import assert from'node:assert/strict';import{replayWindow,validateDrawing}from'../portable/chart-workspace.mjs';
+test('replay never exposes bars beyond chosen cutoff',()=>{const bars=Array.from({length:100},(_,i)=>({time:i,close:i}));assert.equal(replayWindow(bars,20).length,20);assert.equal(replayWindow(bars,20).at(-1).close,19);assert.equal(replayWindow(bars,null).length,100)});
+test('drawing rejects invalid prices or unordered line endpoints',()=>{assert.equal(validateDrawing({type:'horizontal',price:-1}),false);assert.equal(validateDrawing({type:'trend',points:[{time:2,value:2},{time:1,value:3}]}),false);assert.equal(validateDrawing({type:'horizontal',price:3}),true)});

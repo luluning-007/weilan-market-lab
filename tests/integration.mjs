@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+const base=process.env.TEST_ORIGIN||'http://127.0.0.1:5173';
+const login=await fetch(base+'/signin-with-chatgpt?return_to=/',{redirect:'manual'});
+const cookie=login.headers.get('set-cookie')?.split(';')[0];assert.ok(cookie,'local test sign-in cookie required');
+async function call(path,{method='GET',body,origin=base,auth=true}={}){const r=await fetch(base+'/api/'+path,{method,headers:{...(auth?{cookie}:{}),...(body!==undefined?{'Content-Type':'application/json',Origin:origin}:{})},body:body===undefined?undefined:JSON.stringify(body)});const text=await r.text();let data;try{data=JSON.parse(text);}catch{data={error:text};}return {status:r.status,data};}
+assert.equal((await call('settings',{auth:false})).status,401);
+let settings=await call('settings');assert.equal(settings.status,200);let config=settings.data.config;assert.equal(config.minGain,3);
+assert.equal((await call('settings',{method:'PUT',body:{config},origin:'https://other.invalid'})).status,403);
+assert.equal((await call('settings',{method:'PUT',body:{config:{...config,minGain:9,maxGain:2}}})).status,400);
+assert.equal((await call('settings',{method:'PUT',body:{config:{...config,minRatio:1.1}}})).status,200);
+assert.equal((await call('settings')).data.config.minRatio,1.1);
+await call('settings',{method:'PUT',body:{config}});
+assert.equal((await call('connection')).data.configured,false);
+assert.equal((await call('connection',{method:'POST',body:{}})).status,409);
+let run=await call('scans',{method:'POST',body:{mode:'demo',config}});assert.equal(run.status,200,JSON.stringify(run.data));assert.equal(run.data.total,18);assert.ok(run.data.passed>0);assert.ok(run.data.pending>0);assert.ok(run.data.results.some(x=>x.status==='excluded'));assert.equal(run.data.mode,'demo');
+let loaded=await call('scans/'+run.data.id);assert.equal(loaded.status,200);assert.deepEqual(loaded.data.results,run.data.results);
+assert.equal((await call('scans/'+run.data.id,{auth:false})).status,401);
+assert.equal((await call('scans/not-real')).status,404);
+assert.equal((await call('scans',{method:'POST',body:{mode:'demo',config}})).status,429);
+assert.ok((await call('scans')).data.runs.some(x=>x.id===run.data.id));
+let stock=run.data.results[0];assert.equal((await call('watchlist',{method:'POST',body:{code:stock.code,name:stock.name,mode:'demo'}})).status,200);
+assert.ok((await call('watchlist')).data.items.some(x=>x.code===stock.code&&x.mode==='demo'));
+await call('watchlist',{method:'POST',body:{code:stock.code,name:stock.name,mode:'demo',remove:true}});
+assert.ok(!(await call('watchlist')).data.items.some(x=>x.code===stock.code));
+console.log(JSON.stringify({checks:'auth, origin, config validation/persistence, provider missing credentials, scan persistence/retrieval, throttling, watchlist',passed:true,sampleCounts:{total:run.data.total,passed:run.data.passed,pending:run.data.pending}}));

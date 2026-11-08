@@ -1,0 +1,7 @@
+import {sqliteTable,text,integer,index} from 'drizzle-orm/sqlite-core';
+export const settings=sqliteTable('settings',{userId:text('user_id').primaryKey(),config:text('config').notNull(),updatedAt:text('updated_at').notNull()});
+export const scans=sqliteTable('scans',{id:text('id').primaryKey(),userId:text('user_id').notNull(),mode:text('mode').notNull(),createdAt:text('created_at').notNull(),asOf:text('as_of').notNull(),config:text('config').notNull(),results:text('results').notNull(),total:integer('total').notNull(),passed:integer('passed').notNull(),pending:integer('pending').notNull(),coverage:text('coverage').notNull()},t=>[index('scan_user_time').on(t.userId,t.createdAt)]);
+export const watchlist=sqliteTable('watchlist',{id:text('id').primaryKey(),userId:text('user_id').notNull(),code:text('code').notNull(),mode:text('mode').notNull(),name:text('name').notNull(),createdAt:text('created_at').notNull()},t=>[index('watch_user').on(t.userId)]);
+export const locks=sqliteTable('scan_locks',{userId:text('user_id').primaryKey(),until:integer('until').notNull()});
+export const scanItems=sqliteTable('scan_items',{id:text('id').primaryKey(),scanId:text('scan_id').notNull(),payload:text('payload').notNull()},t=>[index('items_scan').on(t.scanId)]);
+export const paperAccounts=sqliteTable('paper_accounts',{id:text('id').primaryKey(),userId:text('user_id').notNull(),payload:text('payload').notNull(),version:integer('version').notNull().default(0)});

@@ -1,0 +1,11 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {backtest} from '../portable/lab-api.mjs';
+const bars=Array.from({length:100},(_,i)=>({time:new Date(Date.UTC(2024,0,i+1)).toISOString(),open:100+i,close:101+i,low:99+i,high:102+i,volume:10000}));
+test('invalid costs rejected',()=>assert.throws(()=>backtest(bars,{fee:-1})));
+test('future bars cannot alter prior equity',()=>{const a=backtest(bars),b=backtest(bars.map((x,i)=>i<70?x:{...x,open:500,close:500,high:501,low:499}));assert.deepEqual(a.equity.slice(0,50),b.equity.slice(0,50));});
+test('A shares cannot exit entry day and use lots',()=>{const a=backtest(bars,{market:'a',take:.001});assert.ok(a.trades.length);for(const t of a.trades){assert.notEqual(t.time.slice(0,10),t.exitTime.slice(0,10));assert.equal(t.qty%100,0);}});
+test('duplicate timestamps fail closed',()=>assert.throws(()=>backtest([...bars.slice(0,50),bars[49],...bars.slice(50)])));
+test('invalid OHLC is not silently dropped',()=>assert.throws(()=>backtest(bars.map((x,i)=>i===30?{...x,low:0}:x))));
+test('same-bar stop precedes take and gap stop uses open',()=>{const rows=bars.map((x,i)=>i===20?{...x,open:120,high:150,low:90}:x);const r=backtest(rows,{stop:.05,take:.05,slippage:0,fee:0});assert.equal(r.trades[0].reason,'止损');assert.equal(r.trades[0].index,20);assert.ok(r.trades[0].pnl<0);});
+test('fractional holding period rejected',()=>assert.throws(()=>backtest(bars,{maxHold:2.5})));
+import {labApi} from '../portable/lab-api.mjs';
+test('latest backtest restores from durable state after service recreation',async()=>{const db=new Map(),history=async()=>({bars:Array.from({length:200},(_,i)=>({time:new Date(Date.UTC(2025,0,1+i)).toISOString(),open:100+i,high:102+i,low:99+i,close:101+i,volume:10000,complete:true})),source:'test',hasMore:false});const config={get:k=>db.get(k),put:(k,v)=>db.set(k,structuredClone(v)),history,marketSnapshot:()=>({})};const first=labApi(config);await first.handle('lab-backtest',new URL('http://localhost'),{market:'crypto',code:'BTC-USDT'});const restarted=labApi(config);const restored=await restarted.handle('lab-restore',new URL('http://localhost'),{market:'crypto'});assert.equal(restored.result.code,'BTC-USDT');assert.ok(restored.result.full.equity.length>0)});

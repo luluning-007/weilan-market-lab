@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1794024863517,
+      "tag": "0000_ordinary_leo",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1794025021252,
+      "tag": "0001_remarkable_ben_urich",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1794034894865,
+      "tag": "0002_fantastic_blazing_skull",
+      "breakpoints": true
+    }
+  ]
+}

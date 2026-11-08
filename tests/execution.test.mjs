@@ -1,0 +1,16 @@
+import {executionAccount as account,executionStep as step} from '../portable/execution-api.mjs';
+import assert from 'node:assert/strict';
+const now=Date.now(),o={id:'one',code:'BTC-USDT',side:'buy',type:'limit',quantity:10,price:10,cap:10};
+let a=step(account(200,'crypto'),'order',o);assert.throws(()=>step(a,'order',{...o,id:'two',quantity:11}));assert.equal(step(a,'order',o).orders.length,1);
+const q={price:10,quoteAt:new Date(now).toISOString(),asks:[[10,20]],bids:[[9,20]]};a=step(a,'match',{code:o.code},q,now);assert.equal(a.positions[o.code].quantity,2);assert.equal(a.cash,179.98);assert.equal(step(a,'match',{code:o.code},q,now).fills.length,1);assert.throws(()=>step(a,'match',{code:o.code},{...q,quoteAt:'2000-01-01'},now));a=step(a,'cancel',{id:'one'});assert.equal(a.orders[0].cancelled,true);assert.throws(()=>step(account(100,'a'),'order',{...o,code:'688001.SH'}));console.log('execution tests passed');
+assert.doesNotThrow(()=>step(a,'order',{...o,id:'released',quantity:10}));
+for(const cash of [0,-1,NaN,Infinity,1e11])assert.throws(()=>account(cash,'crypto'));
+let stop=step(account(1000,'crypto'),'order',{...o,type:'stop',price:10,cap:11});stop=step(stop,'match',{code:o.code},{...q,price:12,asks:[[12,100]]},now);assert.equal(stop.fills.length,0);assert.equal(stop.orders[0].triggered,true);
+assert.throws(()=>step(a,'match',{code:o.code},{...q,quoteAt:new Date(now+1).toISOString()},now));
+assert.throws(()=>step(account(100,'crypto'),'match',{code:o.code},{...q,asks:[]},now));
+let sell=step(a,'order',{...o,id:'sell',side:'sell',quantity:2,cap:8,price:9});assert.throws(()=>step(sell,'order',{...o,id:'oversell',side:'sell',quantity:1,cap:8}));sell=step(sell,'match',{code:o.code},{...q,quoteAt:new Date(now+1).toISOString()},now+1);assert.equal(sell.cash,197.962);assert.equal(sell.fills.at(-1).price,9);
+const t=Date.parse('2026-11-09T02:00:00Z'),aq={price:10,quoteAt:new Date(t).toISOString(),asks:[[10,10000]],bids:[[9,10000]],calendarVerified:true,isTradingDay:true,tradingDate:'2026-11-09'},ao={...o,code:'600000.SH',quantity:100};let aa=step(account(10000,'a'),'order',ao);aa=step(aa,'match',{code:ao.code},aq,t);aa=step(aa,'order',{...ao,id:'sell',side:'sell',price:9,cap:9});aa=step(aa,'match',{code:ao.code},{...aq,quoteAt:new Date(t+1000).toISOString()},t+1000);assert.equal(aa.fills.length,1);const next=t+86400000;aa=step(aa,'match',{code:ao.code},{...aq,quoteAt:new Date(next).toISOString(),tradingDate:'2026-11-10'},next);assert.equal(aa.fills.length,2);assert.throws(()=>step(aa,'match',{code:ao.code},{...aq,calendarVerified:false},t));
+let full=account(100,'crypto');full.fills=Array(10000).fill({});assert.throws(()=>step(full,'match',{code:o.code},q,now));console.log('extended execution checks passed');
+
+
+const injected=step(account(1000,'crypto'),'order',{...o,type:'stop',price:20,triggered:true,cancelled:true});assert.equal(injected.orders[0].triggered,false);assert.equal(injected.orders[0].cancelled,false);assert.equal(step(injected,'match',{code:o.code},q,now).fills.length,0);assert.throws(()=>step(injected,'order',{...o,type:'stop',price:21}));assert.throws(()=>step(injected,'match',{code:'BAD'},q,now));console.log('injection and idempotency checks passed');

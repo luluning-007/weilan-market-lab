@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createAccount,trade,summary,advanceDemo,demoQuote} from '../lib/paper.ts';
+const q={code:'600000.SH',name:'测试',price:10,time:'2026-11-06T14:30:00+08:00',tradeDate:'2026-11-06',open:true,source:'test',tradable:true};
+const order={id:'one',side:'buy',code:q.code,quantity:100,reason:'规则匹配',scanId:'scan'};
+test('buy debits gross and fees; duplicate is idempotent',()=>{const a=createAccount(1000000,'live');const b=trade(a,order,q,q.time);assert.ok(b.cash<999000);assert.equal(b.lots[0].quantity,100);assert.deepEqual(trade(b,order,q,q.time),b);assert.equal(a.cash,1000000);});
+test('T+1 prevents same-day sale',()=>{const a=trade(createAccount(1000000,'live'),order,q,q.time);assert.throws(()=>trade(a,{...order,id:'two',side:'sell'},q,q.time),/T\+1/);});
+test('next day sale realizes profit and costs',()=>{let a=trade(createAccount(1000000,'live'),order,q,q.time);const next={...q,price:11,time:'2026-11-09T10:00:00+08:00',tradeDate:'2026-11-09'};a=trade(a,{...order,id:'two',side:'sell'},next,next.time);assert.equal(a.lots.length,0);assert.ok(a.realized>0&&a.realized<100);assert.equal(summary(a,{}).equity,a.cash);});
+test('reject invalid lots, insufficient funds, stale quote and closed market',()=>{const a=createAccount(100000,'live');for(const qty of [0,-100,1,NaN,1000000])assert.throws(()=>trade(a,{...order,quantity:qty},q,q.time));assert.throws(()=>trade(a,order,q,'2026-11-06T14:40:00+08:00'),/过期/);assert.throws(()=>trade(a,order,{...q,open:false},q.time),/交易/);});
+test('prevent demo/live mixing and non-tradable securities',()=>{assert.throws(()=>trade(createAccount(100000,'demo'),order,q,q.time),/模式/);assert.throws(()=>trade(createAccount(100000,'live'),order,{...q,tradable:false},q.time),/停牌/);});
+test('no invented valuations for unpriced holdings',()=>{const a=trade(createAccount(100000,'live'),order,q,q.time);const s=summary(a,{});assert.equal(s.equity,null);assert.equal(s.unpriced,1);});
+test('demo day advances without changing live clock, then sell works',()=>{let a=createAccount(100000,'demo');let q=demoQuote('DEMO001','虚构',10,a);a=trade(a,{...order,code:q.code},q,q.time);a=advanceDemo(a);q=demoQuote('DEMO001','虚构',10,a);assert.equal(q.tradeDate,'2026-11-09');a=trade(a,{...order,id:'sell-demo',code:q.code,side:'sell'},q,q.time);assert.equal(a.lots.length,0);assert.throws(()=>advanceDemo(createAccount(100000,'live')));});

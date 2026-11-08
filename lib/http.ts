@@ -1,0 +1,6 @@
+import {getChatGPTUser} from '@/app/chatgpt-auth';
+export class ApiError extends Error{status:number;constructor(status:number,message:string){super(message);this.status=status;}}
+export async function authorize(request:Request,write=false){const user=await getChatGPTUser();if(!user)throw new ApiError(401,'请先登录后再操作');if(write){const origin=request.headers.get('origin');if(!origin||origin!==new URL(request.url).origin)throw new ApiError(403,'请求来源不匹配，请刷新页面重试');if(!request.headers.get('content-type')?.includes('application/json'))throw new ApiError(415,'请求须使用JSON');if(Number(request.headers.get('content-length')??0)>16000)throw new ApiError(413,'请求过大');}return user;}
+export function json(data:unknown,status=200){return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});}
+export function failure(e:unknown){return e instanceof ApiError?json({error:e.message},e.status):json({error:'服务暂时不可用，请稍后重试；本次操作未确认成功。'},500);}
+export async function readBody(r:Request):Promise<Record<string,unknown>>{const text=await r.text();if(text.length>16000)throw new ApiError(413,'请求过大');let b:unknown;try{b=JSON.parse(text);}catch{throw new ApiError(400,'请求不是有效JSON');}if(!b||typeof b!=='object'||Array.isArray(b))throw new ApiError(400,'请求必须是对象');return b as Record<string,unknown>;}

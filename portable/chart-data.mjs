@@ -1,0 +1,3 @@
+export function mergeBars(a,b){const rows=new Map();for(const x of [...a,...b]){const t=Date.parse(x.time);if(!Number.isFinite(t)||!['open','high','low','close','volume'].every(k=>typeof x[k]==='number'&&Number.isFinite(x[k]))||x.low<=0||x.high<Math.max(x.open,x.close,x.low)||x.low>Math.min(x.open,x.close)||x.volume<0)continue;rows.set(t,x);}return [...rows.entries()].sort((x,y)=>x[0]-y[0]).map(x=>x[1]);}
+export function barStats(rows,i){const b=rows[i],previous=rows[i-1]?.close;if(!b)return null;return {...b,change:previous?b.close-previous:null,changePct:previous?(b.close-previous)/previous*100:null,amplitude:previous?(b.high-b.low)/previous*100:null};}
+export function shiftRange(range,added){return range?{from:range.from+added,to:range.to+added}:null;}

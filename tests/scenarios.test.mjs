@@ -1,0 +1,8 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {demoStocks,DEMO_ASOF} from '../lib/demo.ts';import {evaluate,defaults} from '../lib/engine.ts';import {configSchema} from '../lib/validation.ts';
+test('complete chronological breakout and retest qualifies',()=>{const r=evaluate(demoStocks()[0],defaults,DEMO_ASOF);assert.equal(r.status,'passed');assert.equal(r.checks[7].state,'pass');});
+test('missing a morning minute prevents full-day confirmation',()=>{const s=demoStocks()[0];s.minutes.splice(3,1);const r=evaluate(s,defaults,DEMO_ASOF);assert.equal(r.status,'pending');assert.equal(r.checks[7].state,'unknown');});
+test('a later loss of VWAP invalidates an earlier retest',()=>{const s=demoStocks()[0];s.minutes.at(-1).close=1;assert.notEqual(evaluate(s,defaults,DEMO_ASOF).status,'passed');});
+test('future quote cannot be used at past cutoff',()=>{const s=demoStocks()[0];s.quoteAt='2026-11-06T14:45:00+08:00';assert.equal(evaluate(s,defaults,DEMO_ASOF).status,'pending');});
+test('configuration rejects inverted intervals and negative window',()=>{assert.equal(configSchema.safeParse({...defaults,minGain:6,maxGain:5}).success,false);assert.equal(configSchema.safeParse({...defaults,windowEnd:'14:10'}).success,false);assert.equal(configSchema.safeParse({...defaults,holdMinutes:0}).success,false);});
+test('zero and non-finite data cannot qualify',()=>{const s=demoStocks()[0];s.ratio=NaN;s.turnover=null;assert.equal(evaluate(s,defaults,DEMO_ASOF).status,'pending');});
+test('unverified ST and suspension status cannot qualify',()=>{const s=demoStocks()[0];s.st=null;assert.equal(evaluate(s,defaults,DEMO_ASOF).status,'pending');s.st=false;s.suspended=null;assert.equal(evaluate(s,defaults,DEMO_ASOF).status,'pending');});
