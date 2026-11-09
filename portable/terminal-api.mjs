@@ -1,3 +1,5 @@
+import{firstAvailable}from './market-race.mjs';
+import{liveMetrics}from './live-presets.mjs';
 import{reboundDaily,reboundMorning}from './rebound.mjs';
 import{scanScheduler}from'./scheduler.mjs';
 import{labApi}from'./lab-api.mjs';
@@ -28,7 +30,7 @@ export function terminalApi({get,put,root,python}){
  const intelligence=intelligenceApi({get,put,marketSnapshot,research:(action,url,b)=>research.handle(action,url,b),root,python});
 
  function state(m){if(!states.has(m))states.set(m,{data:get('market-cache:'+m),busy:false,error:null,next:0});return states.get(m);}
- function refresh(m){const s=state(m);if(s.busy||Date.now()<s.next)return;s.busy=true;s.next=Date.now()+(m==='a'?120000:15000);feed({action:'universe',market:m}).then(d=>{if(!Array.isArray(d.rows)||!d.rows.length)throw Error('空行情');s.data={...d,fetchedAt:new Date().toISOString()};put('market-cache:'+m,s.data);s.error=null;}).catch(e=>{s.error=e.message;s.next=Date.now()+60000;}).finally(()=>{s.busy=false;});}
+ function refresh(m){const s=state(m);if(s.busy||Date.now()<s.next)return;s.busy=true;s.next=Date.now()+(m==='a'?120000:15000);(m==='a'?firstAvailable(['tencent','sina','eastmoney'],provider=>feed({action:'universe',market:m,provider})):feed({action:'universe',market:m})).then(d=>{if(!Array.isArray(d.rows)||!d.rows.length)throw Error('空行情');s.data={...d,fetchedAt:new Date().toISOString()};put('market-cache:'+m,s.data);s.error=null;}).catch(e=>{s.error=e instanceof AggregateError?'三家数据源均失败：'+e.errors.map(x=>x.message).join('；'):e.message;s.next=Date.now()+60000;}).finally(()=>{s.busy=false;});}
  async function detail(m,code,period='1D'){const key=`detail:${m}:${code}:${period}`,ttl=period==='1D'?60000:15000;const saved=cache.get(key);if(saved&&Date.now()-saved.at<ttl)return saved.value;if(inflight.has(key))return inflight.get(key);const promise=feed({action:'detail',market:m,code,period}).then(v=>{const value={...v,fetchedAt:new Date().toISOString()};cache.set(key,{at:Date.now(),value});return value;}).finally(()=>inflight.delete(key));inflight.set(key,promise);return promise;}
  async function periodBars(m,code,period){const key=`bars:${m}:${code}:${period}`,saved=cache.get(key),ttl=period==='1D'?300000:15000;if(saved&&Date.now()-saved.at<ttl)return saved.value;if(inflight.has(key))return inflight.get(key);const promise=feed({action:'bars',market:m,code,period}).then(value=>{cache.set(key,{at:Date.now(),value});return value;}).finally(()=>inflight.delete(key));inflight.set(key,promise);return promise;}
  async function run(job,m,rules,rows){const base=filterRows(rows,rules.filter(r=>!technical.has(r.field)));job.candidates=base.passed.length+base.pending.length;const needed=rules.some(r=>technical.has(r.field));if(!needed){job.rows=rows;job.done=rows.length;job.status='done';job.finishedAt=new Date().toISOString();checkpoint(job);return;}
@@ -43,6 +45,7 @@ export function terminalApi({get,put,root,python}){
  async function worker(){while(index<candidates.length&&!job.cancel){const row=candidates[index++];try{let enriched={...row,indicatorPeriods:{}};let completed=[],reboundBars=[];
  const operands=rules.flatMap(ruleOperands),legacyNeeded=operands.some(k=>technical.has(k)&&k!=='formula'&&!library[k]);
  if(legacyNeeded){const d=await periodBars(m,row.code,'1D');reboundBars=d.bars||[];const today=job.startedAt?new Date(job.startedAt).toLocaleDateString('en-CA',{timeZone:'Asia/Shanghai'}):'';completed=closedBars(d.bars||[],m,'1D',job.startedAt).filter(b=>m==='crypto'||b.time.slice(0,10)<today);enriched={...enrichIndicators(enriched,completed),indicatorAt:completed.at(-1)?.time,indicatorSource:d.source};}
+ if(m==='a'&&rules.some(r=>r.field.startsWith('live')))Object.assign(enriched,liveMetrics(row,completed));
  for(const period of requiredPeriods(rules)){if(job.cancel)break;try{const data=await periodBars(m,row.code,period),bars=closedBars(data.bars||[],m,period,job.startedAt);enriched=enrichPeriod(enriched,bars,period);enriched.indicatorPeriods[period]={lastBarAt:bars.at(-1)?.time||null,barsCount:bars.length,source:data.source,evaluatedAt:job.startedAt,note:bars.length?(m==='crypto'?'已收盘K线；此时间为该根起始时间，收盘时间需加周期':'已收盘K线；此时间为该根结束时间'):'K线缺失、存在缺口或尚未收盘，无法确认'};}catch(e){job.errors.push({code:row.code,period,error:e.message});enriched.indicatorPeriods[period]={lastBarAt:null,barsCount:0,error:e.message};}}
 
  // Intraday shape needs exact turnover-based minute VWAP. Never substitute close*volume.

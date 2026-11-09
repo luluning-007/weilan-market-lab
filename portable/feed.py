@@ -7,7 +7,12 @@ def num(v):
   n=float(v);return n if abs(n)<float('inf') else None
  except (ValueError,TypeError):return None
 def fetch(url,params=None):
- r=requests.get(url,params=params,timeout=(5,12),headers={'Referer':'https://finance.sina.com.cn/','User-Agent':'WeilanMarketLab/3.0'});r.raise_for_status();return r
+ for attempt in range(2):
+  try:
+   r=requests.get(url,params=params,timeout=(5,12),headers={'Referer':'https://finance.sina.com.cn/','User-Agent':'WeilanMarketLab/3.0'});r.raise_for_status();return r
+  except (requests.exceptions.Timeout,requests.exceptions.ConnectionError):
+   if attempt:raise
+   time.sleep(0.5)
 def board(code):return '主板' if code.startswith(('60','00')) else '科创板' if code.startswith('68') else '创业板' if code.startswith('30') else '北交所'
 def normalize(code):return code[2:]+'.'+code[:2].upper()
 def tx_market():
@@ -32,14 +37,30 @@ def sina_market():
  base='https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.'
  total=int(re.search(r'\d+',fetch(base+'getHQNodeStockCount',{'node':'hs_a'}).text).group())
  if not 1000<total<15000:raise ValueError('Unexpected Sina universe size')
- raw=[]
- for p in range(1,(total+79)//80+1):
+ def page(p):
   batch=fetch(base+'getHQNodeData',{'page':p,'num':80,'sort':'symbol','asc':1,'node':'hs_a','symbol':'','_s_r_a':'page'}).json()
   if not isinstance(batch,list):raise ValueError('Incomplete Sina page')
-  raw+=batch
+  return batch
+ raw=[]
+ with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+  for batch in pool.map(page,range(1,(total+79)//80+1)):raw+=batch
  unique={r['symbol']:r for r in raw}
  if len(unique)<total:raise ValueError('Incomplete Sina universe')
  return dict(rows=[dict(code=normalize(s),name=r['name'],board=board(s[2:]),mainboard=int(s[2:].startswith(('60','00'))),st=int('ST' in r['name'].upper()),price=num(r['trade']),gain=num(r['changepercent']),ratio=None,turnover=num(r.get('turnoverratio')),cap=num(r.get('nmc'))/10000 if num(r.get('nmc')) is not None else None,amount=num(r.get('amount')),volume=num(r.get('volume')),quoteAt=None) for s,r in unique.items()],expected=total,source='新浪财经公开行情（备用）',coverage='新浪 A 股列表；按上游总数校验分页',timestampNote='仅有时分秒，无法确认完整报价日期；量比缺失，不判定该条件通过')
+def eastmoney_market():
+ url='https://82.push2.eastmoney.com/api/qt/clist/get'
+ params={'pn':1,'pz':10000,'po':1,'np':1,'fltt':2,'invt':2,'fid':'f12','fs':'m:0 t:6,m:0 t:80,m:1 t:2,m:1 t:23,m:0 t:81 s:2048','fields':'f2,f3,f5,f6,f8,f10,f12,f13,f14,f21'}
+ data=fetch(url,params).json().get('data') or {};total=data.get('total');raw=data.get('diff')
+ if not isinstance(total,int) or not 1000<total<15000 or not isinstance(raw,list):raise ValueError('东方财富行情格式不完整')
+ rows={}
+ for r in raw:
+  code=str(r.get('f12',''));market=r.get('f13')
+  if not re.fullmatch(r'\d{6}',code) or market not in (0,1):continue
+  suffix='SH' if market==1 else ('BJ' if code.startswith(('4','8','92')) else 'SZ');name=str(r.get('f14') or '')
+  cap=num(r.get('f21'));v=num(r.get('f5'))
+  rows[code+'.'+suffix]=dict(code=code+'.'+suffix,name=name,board=board(code),mainboard=int(code.startswith(('60','00'))),st=int('ST' in name.upper()),price=num(r.get('f2')),gain=num(r.get('f3')),ratio=num(r.get('f10')),turnover=num(r.get('f8')),cap=cap/100000000 if cap is not None else None,amount=num(r.get('f6')),volume=v*100 if v is not None else None,quoteAt=None)
+ if len(rows)<total:raise ValueError('东方财富返回数量不完整')
+ return dict(rows=list(rows.values()),expected=total,source='东方财富公开行情',coverage='东方财富接口返回数量校验，非交易所名册审计',timestampNote='上游未提供逐股完整行情时间；抓取时间不等于报价时间')
 def crypto_market():
  j=fetch('https://www.okx.com/api/v5/market/tickers',{'instType':'SPOT'}).json()
  if j.get('code')!='0' or not j.get('data'):raise ValueError('OKX empty/rejected')
@@ -96,9 +117,19 @@ def main(b):
   return history(market,b.get('code',''),b.get('period','1D'),b.get('before'))
  if action=='universe':
   if market=='crypto':return crypto_market()
-  try:return tx_market()
-  except Exception as e:
-   result=sina_market();result['warnings']=['腾讯失败：'+type(e).__name__+'；已切换新浪，缺失字段不补造'];return result
+  if b.get('provider'):
+   providers={'tencent':tx_market,'sina':sina_market,'eastmoney':eastmoney_market}
+   if b['provider'] not in providers:raise ValueError('不支持的数据源')
+   return providers[b['provider']]()
+  providers=[('新浪',sina_market),('腾讯',tx_market)] if b.get('preferredSource')=='sina' else [('腾讯',tx_market),('新浪',sina_market)]
+  errors=[]
+  for label,provider in providers:
+   try:
+    result=provider()
+    if errors:result['warnings']=errors+['已切换备用来源，缺失字段不补造']
+    return result
+   except Exception as e:errors.append(label+'失败：'+type(e).__name__)
+  raise ValueError('；'.join(errors)+'；两家全市场接口均未返回完整数据')
  code=b.get('code','');period=b.get('period','1D')
  if period not in ('1D','1H','4H','30m','15m','5m','1m'):raise ValueError('Invalid period')
  if market=='crypto':
