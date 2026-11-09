@@ -1,6 +1,11 @@
 """Bounded public market requests. No authentication, proxies or restriction bypass."""
 import requests,json,re,sys,datetime,concurrent.futures,time
 from zoneinfo import ZoneInfo
+from urllib.parse import urlparse
+
+def domestic_url(url):
+ host=(urlparse(url).hostname or "").lower()
+ return any(host==d or host.endswith("."+d) for d in ("qq.com","gtimg.cn","sina.com.cn","sinajs.cn","sina.cn","eastmoney.com"))
 TZ=ZoneInfo('Asia/Shanghai')
 def num(v):
  try:
@@ -9,7 +14,10 @@ def num(v):
 def fetch(url,params=None):
  for attempt in range(2):
   try:
-   r=requests.get(url,params=params,timeout=(5,12),headers={'Referer':'https://finance.sina.com.cn/','User-Agent':'WeilanMarketLab/3.0'});r.raise_for_status();return r
+   # Domestic feeds must not inherit the Windows overseas proxy.
+   with requests.Session() as session:
+    session.trust_env=not domestic_url(url)
+    r=session.get(url,params=params,timeout=(5,12),headers={'Referer':'https://finance.sina.com.cn/','User-Agent':'WeilanMarketLab/3.0'});r.raise_for_status();return r
   except (requests.exceptions.Timeout,requests.exceptions.ConnectionError):
    if attempt:raise
    time.sleep(0.5)
