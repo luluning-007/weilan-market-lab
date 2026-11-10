@@ -1,0 +1,16 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {afternoonPresets,afternoonRules,afternoonMetrics,boardId} from '../portable/afternoon.mjs';
+import {validateRules,filterRows} from '../portable/rules.mjs';
+test('six bundles and all board scopes validate',()=>{assert.equal(afternoonPresets.length,6);for(const p of afternoonPresets)for(const scope of [0,1,2,3,4])for(const stage of ['pool','confirm'])validateRules(afternoonRules(p.id,scope,stage));assert.equal(boardId('600000.SH'),1);assert.equal(boardId('300001.SZ'),2);assert.equal(boardId('688001.SH'),3);assert.equal(boardId('920001.BJ'),4);assert.equal(boardId('000001.SH'),null);});
+test('missing evidence never becomes passing signal',()=>{const r=afternoonMetrics({row:{code:'600000.SH'},daily:[],at:'2026-11-09T14:40:00+08:00'});assert.equal(r.pmFresh,null);assert.equal(r.pmAmount20,null);assert.equal(r.pmSectorStrong,null);assert.equal(filterRows([r],afternoonRules('trend',1,'confirm')).passed.length,0);});
+test('confirmation window excludes morning and auction; stale/future quotes rejected',()=>{for(const [time,w] of [['13:10',0],['14:30',1],['14:50',1],['14:57',0]]){const at=`2026-11-09T${time}:00+08:00`;assert.equal(afternoonMetrics({row:{},at}).pmWindow,w);}assert.equal(afternoonMetrics({row:{},at:'2026-11-08T14:40:00+08:00'}).pmWindow,0);assert.equal(afternoonMetrics({row:{},at:'2026-11-09T14:40:00+08:00',quote:{quoteAt:'2026-11-09T14:41:00+08:00'}}).pmFresh,0);});
+test('future daily bars cannot alter historical signals',()=>{const bars=Array.from({length:70},(_,i)=>({time:new Date(Date.UTC(2026,7,i+1,7)).toISOString(),open:10+i/10,close:10+i/10,high:11+i/10,low:9+i/10,volume:100000,amount:2e8}));const a=afternoonMetrics({row:{price:18},daily:bars,at:'2026-11-09T14:40:00+08:00'});const b=afternoonMetrics({row:{price:18},daily:[...bars,{...bars[0],time:'2026-11-09T15:00:00+08:00',close:999}],at:'2026-11-09T14:40:00+08:00'});assert.equal(a.pmTrend,b.pmTrend);assert.equal(a.pmAmount20,2e8);});
+test('true minute amounts drive VWAP and same-slot volume; missing slots stay unknown',()=>{
+ const times=[...Array.from({length:24},(_,i)=>570+(i+1)*5),...Array.from({length:20},(_,i)=>780+(i+1)*5)];
+ const days=['2026-11-02','2026-11-03','2026-11-04','2026-11-05','2026-11-06','2026-11-09'];
+ const minutes=days.flatMap(day=>times.map(t=>({time:day+'T'+String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')+':00+08:00',open:10,close:11,high:11,low:10,volume:10,amount:day==='2026-11-09'?100:50})));
+ const input={row:{},at:'2026-11-09T14:40:10+08:00',quote:{name:'测试',quoteAt:'2026-11-09T14:40:00+08:00',price:11,previous:10,high:11,low:10,amount:4400,volume:440},minutes};
+ const out=afternoonMetrics(input);assert.equal(out.pmVolume30,2);assert.equal(out.pmHoldVwap,1);assert.equal(out.pmOpeningGain,10.000000000000009);assert.equal(out.pmStatus,1);assert.equal(out.pmOfficialStatus,null);
+ const missing=afternoonMetrics({...input,minutes:minutes.filter(b=>b.time!=='2026-11-03T14:30:00+08:00')});assert.equal(missing.pmVolume30,null);
+ const missingAmount=afternoonMetrics({...input,minutes:minutes.map(b=>({...b,amount:null}))});assert.equal(missingAmount.pmHoldVwap,null);assert.equal(missingAmount.pmVolume30,null);
+});

@@ -107,12 +107,25 @@ def crypto_detail(code,period):
  ticker=fetch('https://www.okx.com/api/v5/market/ticker',{'instId':code}).json()['data'][0]
  book=fetch('https://www.okx.com/api/v5/market/books',{'instId':code,'sz':5}).json()['data'][0]
  return dict(bars=bars,source='OKX',price=float(ticker['last']),quoteAt=datetime.datetime.fromtimestamp(int(ticker['ts'])/1000,TZ).isoformat(),bids=[[float(x[0]),float(x[1])] for x in book['bids']],asks=[[float(x[0]),float(x[1])] for x in book['asks']],bookAt=datetime.datetime.fromtimestamp(int(book['ts'])/1000,TZ).isoformat())
+def afternoon_data(code,minute=False):
+ if not re.fullmatch(r'\d{6}\.(SH|SZ|BJ)',code):raise ValueError('Invalid stock')
+ secid=('1.' if code.endswith('.SH') else '0.')+code[:6]
+ j=fetch('https://push2his.eastmoney.com/api/qt/stock/kline/get',{'secid':secid,'klt':5 if minute else 101,'fqt':0 if minute else 1,'lmt':1000 if minute else 180,'end':datetime.datetime.now(TZ).strftime('%Y%m%d'),'fields1':'f1,f2,f3,f4,f5,f6','fields2':'f51,f52,f53,f54,f55,f56,f57'}).json()
+ raw=(j.get('data') or {}).get('klines') or []
+ if not raw:raise ValueError('No adjusted daily bars')
+ bars=[]
+ for line in raw:
+  x=line.split(',')
+  bars.append(dict(time=(x[0].replace(' ','T')+':00+08:00') if minute else x[0]+'T15:00:00+08:00',open=num(x[1]),close=num(x[2]),high=num(x[3]),low=num(x[4]),volume=num(x[5])*100,amount=num(x[6])))
+ return dict(bars=bars,adjusted=not minute,source='东方财富5分钟不复权 / 真实成交额' if minute else '东方财富前复权日线 / 真实成交额；仅供当前筛选，不可直接用于历史时点回测')
+
 def main(b):
  action=b.get('action');market=b.get('market')
  if action in ('sectors','members','news'):
   import research_feed as research
   return research.sectors(b.get('kind','industry')) if action=='sectors' else research.members(b.get('sector','')) if action=='members' else research.news(b.get('source','sina'))
  if market not in ('a','crypto'):raise ValueError('Invalid market')
+ if action=='afternoon-data' and market=='a':return afternoon_data(b.get('code',''),b.get('minute') is True)
  if action=='rebound-flags' and market=='a':
   from rebound_feed import flags
   return flags()
